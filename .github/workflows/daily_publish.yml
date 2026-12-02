@@ -1,0 +1,93 @@
+name: Daily 6 PM IST Shorts & Reels Publisher
+
+on:
+  schedule:
+    # 11:45 UTC = 5:15 PM IST daily (gives ~45 min buffer to render + publish by 6:00 PM IST)
+    - cron: "45 11 * * *"
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Optional manual topic override"
+        required: false
+        default: ""
+      dry_run:
+        description: "Render video without uploading"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write  # Needed to commit data/history.json & temporarily host IG staging release
+
+jobs:
+  produce-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg & fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-liberation
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Set up Node.js 22 (for Remotion motion-graphics engine)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: remotion-studio/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          cd remotion-studio && npm ci --no-audit --no-fund
+
+      - name: Run daily video automation pipeline
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          ELEVENLABS_VOICE_ID: ${{ secrets.ELEVENLABS_VOICE_ID }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PRIVACY_STATUS: ${{ secrets.YOUTUBE_PRIVACY_STATUS || 'public' }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CMD="python main.py"
+          if [ -n "${{ inputs.topic }}" ]; then
+            CMD="$CMD --topic \"${{ inputs.topic }}\""
+          fi
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            CMD="$CMD --dry-run"
+          else
+            CMD="$CMD --wait-until-ist"
+          fi
+          eval $CMD
+
+      - name: Save rendered video artifact (7-day backup)
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-short-${{ github.run_number }}
+          path: output/**/*.mp4
+          retention-days: 7
+
+      - name: Persist publish history to avoid duplicate topics
+        if: ${{ inputs.dry_run != true }}
+        run: |
+          git config user.name "social-video-bot[bot]"
+          git config user.email "actions@github.com"
+          git add data/history.json
+          git diff --staged --quiet || git commit -m "chore: record daily published topic [skip ci]"
+          git push

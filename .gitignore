@@ -1,0 +1,13 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.env
+client_secret.json
+output/*
+!output/.gitkeep
+tmp/
+*.log
+remotion-studio/node_modules/
+remotion-studio/public/run/
+remotion-studio/out/
